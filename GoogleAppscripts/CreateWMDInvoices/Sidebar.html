@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <style>
+      body { font-family: Arial, sans-serif; padding: 14px; color: #202124; font-size: 13px; }
+      h3 { margin-top: 0; color: #1a73e8; }
+      label { display: block; font-weight: bold; margin-top: 12px; margin-bottom: 4px; }
+      input[type="date"] { width: 100%; padding: 7px; box-sizing: border-box; border: 1px solid #dadce0; border-radius: 4px; }
+      button {
+        margin-top: 18px; width: 100%; padding: 10px; background: #1a73e8; color: white;
+        border: none; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 14px;
+      }
+      button:disabled { background: #9aa0a6; cursor: not-allowed; }
+      #status { margin-top: 14px; white-space: pre-wrap; line-height: 1.4; }
+      .error { color: #d93025; }
+      .success { color: #188038; }
+    </style>
+  </head>
+  <body>
+    <h3>Generate Monthly Invoices</h3>
+
+    <label for="startDate">Billing Period Start Date</label>
+    <input type="date" id="startDate" value="2026-11-01">
+
+    <label for="endDate">Billing Period End Date</label>
+    <input type="date" id="endDate" value="2026-11-30">
+
+    <label for="billedDate">Invoice Date</label>
+    <input type="date" id="billedDate" value="2026-11-30">
+
+    <label for="dueDate">Invoice Due Date</label>
+    <input type="date" id="dueDate" value="2026-12-04">
+
+    <button id="runBtn" onclick="submitForm()">Generate Invoices</button>
+    <div id="status"></div>
+
+    <script>
+      function submitForm() {
+        const btn = document.getElementById('runBtn');
+        const status = document.getElementById('status');
+        const payload = {
+          startDate: document.getElementById('startDate').value,
+          endDate: document.getElementById('endDate').value,
+          billedDate: document.getElementById('billedDate').value,
+          dueDate: document.getElementById('dueDate').value
+        };
+
+        if (!payload.startDate || !payload.endDate || !payload.billedDate || !payload.dueDate) {
+          status.className = 'error';
+          status.textContent = 'Please fill in all four dates.';
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = 'Generating...';
+        status.className = '';
+        status.textContent = 'Building Google Doc invoices...';
+
+        google.script.run
+          .withSuccessHandler(function(msg) {
+            btn.disabled = false;
+            btn.textContent = 'Generate Invoices';
+            status.className = 'success';
+            status.textContent = msg;
+          })
+          .withFailureHandler(function(err) {
+            btn.disabled = false;
+            btn.textContent = 'Generate Invoices';
+            status.className = 'error';
+            status.textContent = 'Error: ' + err.message;
+          })
+          .runFromSidebar(payload);
+      }
+    </script>
+  </body>
+</html>

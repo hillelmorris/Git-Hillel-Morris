@@ -1,103 +1,21 @@
-function compareSheetHeaders() {
-  
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheets = ss.getSheets();
-  
-  // List excluded sheet names in lowercase and trimmed
-  var excludedSheets = ["debt list", "regular payments", "header_comparison_report"];
-  
-  var baselineHeader = null;
-  var baselineSheetName = "";
-  var reportData = [["Sheet Name", "Column Letter", "Column Index", "Baseline Value (" + baselineSheetName + ")", "Current Sheet Value"]];
-  
-  for (var i = 0; i < sheets.length; i++) {
-    var sheet = sheets[i];
-    var rawSheetName = sheet.getName();
-    var cleanSheetName = rawSheetName.trim().toLowerCase();
-    
-    // Skip excluded sheets
-    if (excludedSheets.indexOf(cleanSheetName) !== -1) {
-      continue;
-    }
-    
-    // Read header row (Row 1)
-    var lastColumn = sheet.getLastColumn();
-    var currentHeader = [];
-    if (lastColumn > 0) {
-      currentHeader = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
-    }
-    
-    // Set the first non-excluded sheet as the baseline standard
-    if (baselineHeader === null) {
-      baselineHeader = currentHeader;
-      baselineSheetName = rawSheetName;
-      reportData[0][3] = "Baseline Value ('" + baselineSheetName + "')";
-      continue;
-    }
-    
-    // Compare current sheet header against the baseline header
-    var maxCols = Math.max(baselineHeader.length, currentHeader.length);
-    
-    for (var col = 0; col < maxCols; col++) {
-      var baseVal = (baselineHeader[col] !== undefined && baselineHeader[col] !== "") ? String(baselineHeader[col]).trim() : "[Missing/Empty]";
-      var currVal = (currentHeader[col] !== undefined && currentHeader[col] !== "") ? String(currentHeader[col]).trim() : "[Missing/Empty]";
-      
-      if (baseVal !== currVal) {
-        var colLetter = getColumnLetter(col + 1);
-        reportData.push([rawSheetName, colLetter, col + 1, baseVal, currVal]);
-      }
-    }
-  }
-  
-  // Write output to a dedicated report tab
-  var reportSheetName = "Header_Comparison_Report";
-  var reportSheet = ss.getSheetByName(reportSheetName);
-  if (!reportSheet) {
-    reportSheet = ss.insertSheet(reportSheetName);
-  } else {
-    reportSheet.clear();
-  }
-  
-  reportSheet.getRange(1, 1, reportData.length, reportData[0].length).setValues(reportData);
-  reportSheet.getRange(1, 1, 1, reportData[0].length).setFontWeight("bold").setBackground("#EFEFEF");
-  reportSheet.autoResizeColumns(1, reportData[0].length);
-  
-  var ui = SpreadsheetApp.getUi();
-  if (reportData.length === 1) {
-    ui.alert("Comparison Complete", "All checked sheet headers match perfectly with '" + baselineSheetName + "'.", ui.ButtonSet.OK);
-  } else {
-    ui.alert("Comparison Complete", "Differences found! Results have been written to the tab: '" + reportSheetName + "'.", ui.ButtonSet.OK);
-  }
-}
-
 /**
- * Helper function to convert column numbers (1-based) to A1 notation letters
+ * Fast CSV Exporter: Uses getValues() instead of getDisplayValues() to avoid
+ * server-side rendering timeouts, strips commas, ignores empty columns,
+ * saves directly to the target Drive folder, and runs headlessly for triggers.
  */
-function getColumnLetter(columnNumber) {
-  var temp, letter = '';
-  while (columnNumber > 0) {
-    temp = (columnNumber - 1) % 26;
-    letter = String.fromCharCode(65 + temp) + letter;
-    columnNumber = (columnNumber - temp) / 26 | 0;
-  }
-  return letter;
-}
-
-
 function combineTabsToAll() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var ui = SpreadsheetApp.getUi();
+  var timeZone = ss.getSpreadsheetTimeZone();
+  var targetFolderId = "17O_v3d3FK3eudFYjJstjr-aOgIOREpkY";
 
-  // Source tabs to combine
-  // Duplicate tab name removed.
   var sourceTabNames = [
     "Cash",
     "USB H&R C",
     "USB H&R S",
+    "USB Reserve Line",
     "USB CC 2575",
     "United Credit Card",
     "Cap One (H CC) 2115",
-    "USB Reserve Line",
     "Dick's Sporting Good Credit Card",
     "Amazon Rewards",
     "USB William Savings",
@@ -105,178 +23,120 @@ function combineTabsToAll() {
     "Kohls Card"
   ];
 
-  var rawCombinedData = [];
+  var csvRows = [];
   var headerFound = false;
+  var validColIndices = [];
 
-  // Collect data from source tabs.
-  // Display values preserve the visible formatting of dates and amounts.
-  sourceTabNames.forEach(function(sheetName) {
-    var sheet = ss.getSheetByName(sheetName);
-
-    if (!sheet || sheet.getLastRow() === 0) {
-      return;
+  // Helper: Formats Dates/Numbers/Strings cleanly in JS, strips commas, and escapes CSV characters
+  function formatAndEscapeCell(value) {
+    if (value === null || value === undefined || value === "") {
+      return "";
     }
 
-    var data = sheet.getDataRange().getDisplayValues();
-
-    if (data.length === 0) {
-      return;
+    var text;
+    if (value instanceof Date) {
+      // Format Date objects cleanly (change "MM/dd/yyyy" if you prefer "yyyy-MM-dd")
+      text = Utilities.formatDate(value, timeZone, "MM/dd/yyyy");
+    } else if (typeof value === "number") {
+      // Round floating-point math artifacts (e.g., 19.990000000000002 -> 19.99)
+      text = String(Math.round(value * 100) / 100);
+    } else {
+      text = String(value);
     }
 
-    // Use the first available source tab's header.
-    if (!headerFound) {
-      var headerRow = data[0].slice();
-      headerRow.unshift("Account");
-      rawCombinedData.push(headerRow);
-      headerFound = true;
-    }
+    // Strip all commas
+    text = text.replace(/,/g, "");
 
-    // Append non-empty data rows.
-    for (var r = 1; r < data.length; r++) {
-      var row = data[r].slice();
-
-      var hasData = row.some(function(cell) {
-        return cell !== "" && cell !== null && cell !== undefined;
-      });
-
-      if (hasData) {
-        row.unshift(sheetName);
-        rawCombinedData.push(row);
-      }
-    }
-  });
-
-  // Remove the existing All tab, if present.
-  // This script no longer creates an All tab.
-  var allSheet = ss.getSheetByName("All");
-
-  if (allSheet) {
-    if (ss.getSheets().length <= 1) {
-      ui.alert("Cannot delete the All tab because it is the only sheet.");
-      return;
-    }
-
-    ss.deleteSheet(allSheet);
-  }
-
-  if (rawCombinedData.length === 0) {
-    ui.alert(
-      "No data found in the specified source tabs.\n\n" +
-      "The All tab has been removed, if it existed."
-    );
-    return;
-  }
-
-  // Identify Balance columns using the first header row.
-  var headerRow = rawCombinedData[0];
-  var balanceIndices = [];
-
-  for (var c = 0; c < headerRow.length; c++) {
-    if (
-      String(headerRow[c]).trim().toLowerCase() === "balance"
-    ) {
-      balanceIndices.push(c);
-    }
-  }
-
-  // Remove Balance columns and standardize row lengths.
-  var finalData = rawCombinedData.map(function(row) {
-    return row.filter(function(_, index) {
-      return balanceIndices.indexOf(index) === -1;
-    });
-  });
-
-  var maxColumns = Math.max.apply(
-    null,
-    finalData.map(function(row) {
-      return row.length;
-    })
-  );
-
-  finalData.forEach(function(row) {
-    while (row.length < maxColumns) {
-      row.push("");
-    }
-  });
-
-  // Convert values to properly escaped CSV.
-  function escapeCsvValue(value) {
-    var text = value === null || value === undefined
-      ? ""
-      : String(value);
-
-    // Double embedded quotes and wrap fields containing CSV delimiters.
-    if (/[",\r\n]/.test(text)) {
+    // Wrap in double quotes if it contains quotes or newlines
+    if (/["\r\n]/.test(text)) {
       text = '"' + text.replace(/"/g, '""') + '"';
     }
-
     return text;
   }
 
-  var csv = finalData.map(function(row) {
-    return row.map(escapeCsvValue).join(",");
-  }).join("\r\n");
+  for (var i = 0; i < sourceTabNames.length; i++) {
+    var sheetName = sourceTabNames[i];
+    var sheet = ss.getSheetByName(sheetName);
+    if (!sheet) continue;
 
-  // Add a UTF-8 BOM for better compatibility with Excel.
-  csv = "\uFEFF" + csv;
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastRow === 0 || lastCol === 0) continue;
 
-  // Create a downloadable CSV dialog.
+    // 1. Read ONLY Row 1 first to determine the exact width of actual headers
+    var headerValues = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var maxHeaderCol = 0;
+    for (var h = headerValues.length - 1; h >= 0; h--) {
+      if (String(headerValues[h]).trim() !== "") {
+        maxHeaderCol = h + 1;
+        break;
+      }
+    }
+    if (maxHeaderCol === 0) continue;
+
+    // 2. Build the master header row from the first valid tab
+    if (!headerFound) {
+      var cleanHeader = ["Account"];
+      for (var c = 0; c < maxHeaderCol; c++) {
+        var headerText = String(headerValues[c]).trim();
+        if (headerText !== "" && headerText.toLowerCase() !== "balance") {
+          validColIndices.push(c);
+          cleanHeader.push(headerText);
+        }
+      }
+      csvRows.push(cleanHeader.map(formatAndEscapeCell).join(","));
+      headerFound = true;
+    }
+
+    if (lastRow < 2) continue;
+
+    // 3. Use getValues() (raw memory read, ~100x faster than getDisplayValues)
+    var data = sheet.getRange(2, 1, lastRow - 1, maxHeaderCol).getValues();
+
+    for (var r = 0; r < data.length; r++) {
+      var row = data[r];
+      var filteredRow = [sheetName];
+      var hasData = false;
+
+      for (var v = 0; v < validColIndices.length; v++) {
+        var colIdx = validColIndices[v];
+        var cellVal = (colIdx < row.length) ? row[colIdx] : "";
+
+        if (cellVal !== "" && cellVal !== null && cellVal !== undefined) {
+          hasData = true;
+        }
+        filteredRow.push(cellVal);
+      }
+
+      if (hasData) {
+        csvRows.push(filteredRow.map(formatAndEscapeCell).join(","));
+      }
+    }
+  }
+
+  // Delete the legacy "All" tab if present
+  var allSheet = ss.getSheetByName("All");
+  if (allSheet) {
+    if (ss.getSheets().length <= 1) {
+      Logger.log("Cannot delete the All tab because it is the only sheet.");
+      return;
+    }
+    ss.deleteSheet(allSheet);
+  }
+
+  if (csvRows.length === 0) {
+    Logger.log("No data found in the specified source tabs.");
+    return;
+  }
+
+  // Save directly to the target Google Drive folder
+  var csvContent = "\uFEFF" + csvRows.join("\r\n");
   var fileName = "Combined_Accounts_" +
-    Utilities.formatDate(
-      new Date(),
-      ss.getSpreadsheetTimeZone(),
-      "yyyy-MM-dd_HHmmss"
-    ) + ".csv";
+    Utilities.formatDate(new Date(), timeZone, "yyyy-MM-dd_HHmmss") +
+    ".csv";
 
-  var template = HtmlService.createTemplate(
-    '<!DOCTYPE html>' +
-    '<html><head><base target="_top">' +
-    '<meta charset="UTF-8"></head>' +
-    '<body style="font-family:Arial,sans-serif;padding:20px;">' +
-    '<h3>CSV export ready</h3>' +
-    '<p>Your combined account data has been prepared.</p>' +
-    '<p>The All tab has been removed.</p>' +
-    '<button onclick="downloadCsv()" ' +
-    'style="padding:10px 16px;cursor:pointer;">' +
-    'Download CSV</button>' +
-    '<p id="status"></p>' +
-    '<script>' +
-    'var csvBase64 = "<?= csvBase64 ?>";' +
-    'var fileName = "<?= fileName ?>";' +
-    'function downloadCsv() {' +
-    '  var binary = atob(csvBase64);' +
-    '  var bytes = new Uint8Array(binary.length);' +
-    '  for (var i = 0; i < binary.length; i++) {' +
-    '    bytes[i] = binary.charCodeAt(i);' +
-    '  }' +
-    '  var blob = new Blob([bytes], {' +
-    '    type: "text/csv;charset=utf-8;"' +
-    '  });' +
-    '  var url = URL.createObjectURL(blob);' +
-    '  var link = document.createElement("a");' +
-    '  link.href = url;' +
-    '  link.download = fileName;' +
-    '  document.body.appendChild(link);' +
-    '  link.click();' +
-    '  link.remove();' +
-    '  setTimeout(function() {' +
-    '    URL.revokeObjectURL(url);' +
-    '  }, 1000);' +
-    '  document.getElementById("status").textContent =' +
-    '    "Download initiated. Check your Downloads folder.";' +
-    '}' +
-    '</script></body></html>'
-  );
+  var folder = DriveApp.getFolderById(targetFolderId);
+  folder.createFile(fileName, csvContent, MimeType.CSV);
 
-  template.csvBase64 = Utilities.base64Encode(
-    csv,
-    Utilities.Charset.UTF_8
-  );
-  template.fileName = fileName;
-
-  var html = template.evaluate()
-    .setWidth(420)
-    .setHeight(250);
-
-  ui.showModalDialog(html, "Download Combined Accounts CSV");
+  Logger.log("Export complete. Saved to Registers folder: " + fileName);
 }
