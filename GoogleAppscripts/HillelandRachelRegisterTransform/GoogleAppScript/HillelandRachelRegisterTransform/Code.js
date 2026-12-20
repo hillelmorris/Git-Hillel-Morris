@@ -6,7 +6,7 @@
 function combineTabsToAll() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var timeZone = ss.getSpreadsheetTimeZone();
-  var targetFolderId = "17O_v3d3FK3eudFYjJstjr-aOgIOREpkY";
+  var targetFolderId = "1X-ITbFvehZGbjZric2qkWxG6X6JZRLVR";
 
   var sourceTabNames = [
     "Cash",
