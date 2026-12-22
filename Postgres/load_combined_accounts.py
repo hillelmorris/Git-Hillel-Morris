@@ -21,6 +21,15 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import psycopg
+import sys
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from payee_normalizer import load_payee_aliases, normalize_payee
+
+PAYEE_ALIASES = load_payee_aliases(SCRIPT_DIR / "payee_aliases.json")
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -190,7 +199,7 @@ with psycopg.connect(DB_CONN) as conn:
                 account_id = cur.fetchone()[0]
 
                 # 3. Upsert payee dimension (when non-empty)
-                payee = padded[2].strip()
+                payee = normalize_payee(padded[2], PAYEE_ALIASES)
                 payee_id = None
                 if payee:
                     cur.execute(
