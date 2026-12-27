@@ -35,3 +35,4 @@ def normalize_payee(
             return canonical
 
     return collapsed
+    

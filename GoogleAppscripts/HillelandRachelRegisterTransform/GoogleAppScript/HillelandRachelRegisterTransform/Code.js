@@ -9,6 +9,7 @@ function combineTabsToAll() {
   var targetFolderId = "1X-ITbFvehZGbjZric2qkWxG6X6JZRLVR";
 
   var sourceTabNames = [
+
     "Cash",
     "USB H&R C",
     "USB H&R S",
